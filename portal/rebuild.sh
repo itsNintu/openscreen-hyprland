@@ -11,10 +11,29 @@ STAMP="$DIR/built-against"
 
 ver=$(pacman -Q xdg-desktop-portal-hyprland | awk '{print $2}' | sed 's/-[0-9]*$//')
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+
+# Build-only tools: installed for this run if missing, removed again afterwards
+# (an orphan cleanup would remove them anyway, and then the next rebuild fails).
+MAKEDEPS=(meson ninja hyprwayland-scanner hyprland-protocols)
+missing=()
+for p in "${MAKEDEPS[@]}"; do pacman -Qq "$p" &>/dev/null || missing+=("$p"); done
+cleanup() {
+    rm -rf "$work"
+    if ((${#missing[@]})); then
+        echo "==> Removing build tools: ${missing[*]}"
+        sudo pacman -Rns --noconfirm "${missing[@]}" || true
+        # and their downloaded package files
+        for p in "${missing[@]}"; do sudo find /var/cache/pacman/pkg -maxdepth 1 -name "$p-[0-9]*.pkg.tar.*" -delete; done
+    fi
+}
+trap cleanup EXIT
+if ((${#missing[@]})); then
+    echo "==> Installing build tools for this rebuild: ${missing[*]}"
+    sudo pacman -S --needed --noconfirm --asdeps "${missing[@]}"
+fi
 
 echo "==> Fetching xdg-desktop-portal-hyprland v$ver"
-git -c advice.detachedHead=false clone -q --depth 1 --branch "v$ver" https://github.com/hyprwm/xdg-desktop-portal-hyprland "$work/src"
+git -c advice.detachedHead=false clone -q --depth 1 --recurse-submodules --shallow-submodules --branch "v$ver" https://github.com/hyprwm/xdg-desktop-portal-hyprland "$work/src"
 cd "$work/src"
 
 echo "==> Applying cursor-metadata patch"

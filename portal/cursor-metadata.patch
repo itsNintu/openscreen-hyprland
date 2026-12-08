@@ -1,6 +1,6 @@
-From 2090cadb46a116f9909113712c693a1febed12e6 Mon Sep 17 00:00:00 2001
+From 8645c606fbefaa31b0384ca48c779ee6302376bd Mon Sep 17 00:00:00 2001
 From: itsNintu <itsNintu@users.noreply.github.com>
-Date: Mon, 23 Nov 2026 09:23:17 +0700
+Date: Tue, 8 Dec 2026 17:37:23 +0700
 Subject: [PATCH] screencopy: support cursor_mode METADATA
 
 Advertise and accept the ScreenCast "metadata" cursor mode: frames are
@@ -10,9 +10,10 @@ cursor, smooth it, or zoom to clicks (e.g. Openscreen's editable cursor).
 
 The pointer is followed with ext-image-copy-capture cursor sessions, one
 per output, and mapped onto the shared area (output, region or window).
-Buffers keep flowing while only the cursor moves.
+Buffers keep flowing while only the cursor moves. Workspace shares fall
+back to an embedded cursor.
 
-Hyprland (as of 0.56) reports cursor session positions in logical px
+Hyprland (as of 0.57) reports cursor session positions in logical px
 relative to the source's logical box, rather than buffer px relative to
 the captured buffer as the protocol specifies; for windows that box
 includes decorations. Output sessions in global logical coordinates are
@@ -24,31 +25,17 @@ No cursor bitmap is sent yet (bitmap_offset = 0).
 
 Refs: #444
 ---
- protocols/meson.build      |   2 +
- src/core/PortalManager.cpp |  21 ++++
- src/core/PortalManager.hpp |   7 ++
+ src/core/PortalManager.cpp |  17 +++
+ src/core/PortalManager.hpp |   6 +
  src/portals/Screencopy.cpp | 229 +++++++++++++++++++++++++++++++++++--
  src/portals/Screencopy.hpp |  32 ++++++
- 5 files changed, 283 insertions(+), 8 deletions(-)
+ 4 files changed, 276 insertions(+), 8 deletions(-)
 
-diff --git a/protocols/meson.build b/protocols/meson.build
-index 233edd9..83312f0 100644
---- a/protocols/meson.build
-+++ b/protocols/meson.build
-@@ -27,6 +27,8 @@ client_protocols = [
- 	wl_protocol_dir / 'stable/linux-dmabuf/linux-dmabuf-v1.xml',
- 	wl_protocol_dir / 'unstable/xdg-output/xdg-output-unstable-v1.xml',
- 	wl_protocol_dir / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
-+	wl_protocol_dir / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml',
-+	wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
- ]
- 
- wl_proto_files = []
 diff --git a/src/core/PortalManager.cpp b/src/core/PortalManager.cpp
-index 5dc98d4..46ad96b 100644
+index 7c8cc25..7de48b4 100644
 --- a/src/core/PortalManager.cpp
 +++ b/src/core/PortalManager.cpp
-@@ -246,6 +246,27 @@ void CPortalManager::onGlobal(uint32_t name, const char* interface, uint32_t ver
+@@ -249,6 +249,23 @@ void CPortalManager::onGlobal(uint32_t name, const char* interface, uint32_t ver
      else if (INTERFACE == wl_shm_interface.name)
          m_sWaylandConnection.shm = makeShared<CCWlShm>((wl_proxy*)wl_registry_bind((wl_registry*)m_sWaylandConnection.registry->resource(), name, &wl_shm_interface, version));
  
@@ -65,10 +52,6 @@ index 5dc98d4..46ad96b 100644
 +        });
 +    }
 +
-+    else if (INTERFACE == ext_image_copy_capture_manager_v1_interface.name)
-+        m_sWaylandConnection.imageCopyMgr = makeShared<CCExtImageCopyCaptureManagerV1>(
-+            (wl_proxy*)wl_registry_bind((wl_registry*)m_sWaylandConnection.registry->resource(), name, &ext_image_copy_capture_manager_v1_interface, 1u));
-+
 +    else if (INTERFACE == ext_output_image_capture_source_manager_v1_interface.name)
 +        m_sWaylandConnection.outputSourceMgr = makeShared<CCExtOutputImageCaptureSourceManagerV1>(
 +            (wl_proxy*)wl_registry_bind((wl_registry*)m_sWaylandConnection.registry->resource(), name, &ext_output_image_capture_source_manager_v1_interface, 1u));
@@ -77,10 +60,10 @@ index 5dc98d4..46ad96b 100644
          m_sHelpers.toplevel = std::make_unique<CToplevelManager>(name, version);
  
 diff --git a/src/core/PortalManager.hpp b/src/core/PortalManager.hpp
-index eb62c1b..8f20d6e 100644
+index 99a04dd..c0dd5d8 100644
 --- a/src/core/PortalManager.hpp
 +++ b/src/core/PortalManager.hpp
-@@ -21,6 +21,8 @@
+@@ -22,6 +22,8 @@
  #include "linux-dmabuf-v1.hpp"
  #include "wlr-foreign-toplevel-management-unstable-v1.hpp"
  #include "wlr-screencopy-unstable-v1.hpp"
@@ -89,26 +72,25 @@ index eb62c1b..8f20d6e 100644
  
  #include "../includes.hpp"
  #include "../dbusDefines.hpp"
-@@ -95,6 +97,11 @@ class CPortalManager {
-         SP<CCZwpLinuxDmabufFeedbackV1>        linuxDmabufFeedback;
-         SP<CCZxdgOutputManagerV1>             xdgOutputManager;
-         SP<CCWlShm>                           shm;
+@@ -101,6 +103,10 @@ class CPortalManager {
+         SP<CCZwpLinuxDmabufFeedbackV1>                     linuxDmabufFeedback;
+         SP<CCZxdgOutputManagerV1>                          xdgOutputManager;
+         SP<CCWlShm>                                        shm;
 +        // cursor metadata (ScreenCast cursor_mode METADATA)
-+        SP<CCWlSeat>                                  seat;
-+        SP<CCWlPointer>                               pointer;
-+        SP<CCExtImageCopyCaptureManagerV1>            imageCopyMgr;
-+        SP<CCExtOutputImageCaptureSourceManagerV1>    outputSourceMgr;
-         gbm_bo*                               gbm       = nullptr;
-         gbm_device*                           gbmDevice = nullptr;
++        SP<CCWlSeat>                                       seat;
++        SP<CCWlPointer>                                    pointer;
++        SP<CCExtOutputImageCaptureSourceManagerV1>         outputSourceMgr;
+         gbm_bo*                                            gbm       = nullptr;
+         gbm_device*                                        gbmDevice = nullptr;
          struct {
 diff --git a/src/portals/Screencopy.cpp b/src/portals/Screencopy.cpp
-index 34af332..fd48a09 100644
+index c5b0baf..7aee94d 100644
 --- a/src/portals/Screencopy.cpp
 +++ b/src/portals/Screencopy.cpp
-@@ -9,10 +9,17 @@
- #include <pipewire/pipewire.h>
- #include "linux-dmabuf-v1.hpp"
- #include <unistd.h>
+@@ -17,10 +17,17 @@
+ #include <hyprutils/math/Vector2D.hpp>
+ 
+ using namespace Hyprutils::Math;
 +#include <sys/socket.h>
 +#include <sys/un.h>
 +#include <cstdio>
@@ -123,7 +105,7 @@ index 34af332..fd48a09 100644
  //
  static sdbus::Struct<std::string, uint32_t, sdbus::Variant> getFullRestoreStruct(const SSelectionData& data, uint32_t cursor) {
      std::unordered_map<std::string, sdbus::Variant> mapData;
-@@ -105,15 +112,17 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
+@@ -115,15 +122,17 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
          } geometry;
      } restoreData;
  
@@ -143,19 +125,19 @@ index 34af332..fd48a09 100644
                  Debug::log(LOG, "[screencopy] option cursor_mode to {}", PSESSION->cursorMode);
              }
          } else if (key == "restore_data") {
-@@ -214,7 +223,8 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
-         SHAREDATA.windowHandle = WINDOW ? (HANDLEMATCH ? HANDLEMATCH->handle : g_pPortalManager->m_sHelpers.toplevel->handleFromClass(restoreData.windowClass)->handle) : nullptr;
-         SHAREDATA.windowClass  = restoreData.windowClass;
-         SHAREDATA.allowToken   = true; // user allowed token before
--        PSESSION->cursorMode   = restoreData.withCursor ? EMBEDDED : HIDDEN;
-+        // an explicit cursor_mode from the app wins over the one remembered in the token
-+        PSESSION->cursorMode   = requestedCursorMode ? requestedCursorMode : (restoreData.withCursor ? EMBEDDED : HIDDEN);
+@@ -251,7 +260,8 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
+         }
  
-         if (GEOMETRY) {
-             SHAREDATA.x = restoreData.geometry.x;
-@@ -312,6 +322,12 @@ dbUasv CScreencopyPortal::onStart(sdbus::ObjectPath requestHandle, sdbus::Object
- void CScreencopyPortal::startSharing(CScreencopyPortal::SSession* pSession) {
-     pSession->sharingData.active = true;
+         SHAREDATA.allowToken = true; // user allowed token before
+-        PSESSION->cursorMode = restoreData.withCursor ? EMBEDDED : HIDDEN;
++        // an explicit cursor_mode from the app wins over the one remembered in the token
++        PSESSION->cursorMode = requestedCursorMode ? requestedCursorMode : (restoreData.withCursor ? EMBEDDED : HIDDEN);
+     }
+ 
+     if (SHAREDATA.type == TYPE_INVALID) {
+@@ -391,6 +401,12 @@ bool CScreencopyPortal::startSharing(CScreencopyPortal::SSession* pSession) {
+         return false;
+     };
  
 +    if (pSession->cursorMode == METADATA && !pSession->setupCursorMetadata()) {
 +        // can't track the cursor for this selection; at least keep it visible in the frames
@@ -163,11 +145,11 @@ index 34af332..fd48a09 100644
 +        pSession->cursorMode = EMBEDDED;
 +    }
 +
-     startFrameCopy(pSession);
- 
-     wl_display_dispatch(g_pPortalManager->m_sWaylandConnection.display);
-@@ -339,6 +355,153 @@ void CScreencopyPortal::startSharing(CScreencopyPortal::SSession* pSession) {
-     Debug::log(TRACE, "[sc] queued frame in {}ms", 1000.0 / pSession->sharingData.framerate);
+     if (pSession->selection.type == TYPE_WORKSPACE) {
+         if (!pSession->initWorkspaceCapture())
+             return FAIL();
+@@ -431,6 +447,153 @@ bool CScreencopyPortal::startSharing(CScreencopyPortal::SSession* pSession) {
+     return true;
  }
  
 +// Hyprland's ext-image-copy-capture cursor sessions report positions in logical px relative to the source's
@@ -254,7 +236,7 @@ index 34af332..fd48a09 100644
 +bool CScreencopyPortal::SSession::setupCursorMetadata() {
 +    const auto& WL = g_pPortalManager->m_sWaylandConnection;
 +
-+    if (!WL.imageCopyMgr || !WL.outputSourceMgr || !WL.pointer) {
++    if (!WL.icc || !WL.outputSourceMgr || !WL.pointer) {
 +        Debug::log(LOG, "[screencopy] cursor metadata: compositor lacks ext-image-copy-capture or no pointer");
 +        return false;
 +    }
@@ -295,7 +277,7 @@ index 34af332..fd48a09 100644
 +        auto PCURSOR = oc.get();
 +        oc->output  = o.get();
 +        oc->source  = makeShared<CCExtImageCaptureSourceV1>(WL.outputSourceMgr->sendCreateSource(o->output->resource()));
-+        oc->session = makeShared<CCExtImageCopyCaptureCursorSessionV1>(WL.imageCopyMgr->sendCreatePointerCursorSession(oc->source->resource(), WL.pointer->resource()));
++        oc->session = makeShared<CCExtImageCopyCaptureCursorSessionV1>(WL.icc->sendCreatePointerCursorSession(oc->source->resource(), WL.pointer->resource()));
 +        oc->session->setEnter([PCURSOR](CCExtImageCopyCaptureCursorSessionV1* r) { PCURSOR->inside = true; });
 +        oc->session->setLeave([PCURSOR](CCExtImageCopyCaptureCursorSessionV1* r) { PCURSOR->inside = false; });
 +        oc->session->setPosition([this, PCURSOR](CCExtImageCopyCaptureCursorSessionV1* r, int32_t x, int32_t y) {
@@ -318,9 +300,9 @@ index 34af332..fd48a09 100644
 +}
 +
  void CScreencopyPortal::startFrameCopy(CScreencopyPortal::SSession* pSession) {
-     pSession->startCopy();
- 
-@@ -501,7 +664,14 @@ void CScreencopyPortal::SSession::initCallbacks() {
+     ++pSession->sharingData.frameTimerGeneration;
+     pSession->sharingData.frameTimerPending = false;
+@@ -612,7 +775,14 @@ void CScreencopyPortal::SSession::initCallbacks() {
                  return;
              }
  
@@ -336,7 +318,7 @@ index 34af332..fd48a09 100644
              sharingData.copyRetries = 0;
  
              Debug::log(TRACE, "[sc] wlr frame copied");
-@@ -616,7 +786,12 @@ void CScreencopyPortal::SSession::initCallbacks() {
+@@ -730,7 +900,12 @@ void CScreencopyPortal::SSession::initCallbacks() {
                  return;
              }
  
@@ -350,7 +332,7 @@ index 34af332..fd48a09 100644
              sharingData.copyRetries = 0;
  
              Debug::log(TRACE, "[sc] hl frame copied");
-@@ -669,7 +844,11 @@ CScreencopyPortal::CScreencopyPortal(SP<CCZwlrScreencopyManagerV1> mgr) {
+@@ -800,7 +975,11 @@ CScreencopyPortal::CScreencopyPortal(SP<CCZwlrScreencopyManagerV1> mgr) {
                      sdbus::registerMethod("Start").implementedAs([this](sdbus::ObjectPath o1, sdbus::ObjectPath o2, std::string s1, std::string s2,
                                                                          std::unordered_map<std::string, sdbus::Variant> m1) { return onStart(o1, o2, s1, s2, m1); }),
                      sdbus::registerProperty("AvailableSourceTypes").withGetter([]() { return uint32_t{VIRTUAL | MONITOR | WINDOW}; }),
@@ -358,12 +340,12 @@ index 34af332..fd48a09 100644
 +                    sdbus::registerProperty("AvailableCursorModes").withGetter([]() {
 +                        // METADATA needs ext-image-copy-capture cursor sessions from the compositor
 +                        const auto& WL = g_pPortalManager->m_sWaylandConnection;
-+                        return uint32_t{HIDDEN | EMBEDDED | ((WL.imageCopyMgr && WL.outputSourceMgr) ? METADATA : 0u)};
++                        return uint32_t{HIDDEN | EMBEDDED | ((WL.icc && WL.outputSourceMgr) ? METADATA : 0u)};
 +                    }),
                      sdbus::registerProperty("version").withGetter([]() { return uint32_t{6}; }))
          .forInterface(INTERFACE_NAME);
  
-@@ -786,7 +965,7 @@ static void pwStreamParamChanged(void* data, uint32_t id, const spa_pod* param)
+@@ -953,7 +1132,7 @@ static void pwStreamParamChanged(void* data, uint32_t id, const spa_pod* param)
      }
  
      spa_pod_dynamic_builder dynBuilder[3];
@@ -372,7 +354,7 @@ index 34af332..fd48a09 100644
      uint8_t                 params_buffer[3][1024];
  
      spa_pod_dynamic_builder_init(&dynBuilder[0], params_buffer[0], sizeof(params_buffer[0]), 2048);
-@@ -910,7 +1089,13 @@ static void pwStreamParamChanged(void* data, uint32_t id, const spa_pod* param)
+@@ -1124,7 +1303,13 @@ static void pwStreamParamChanged(void* data, uint32_t id, const spa_pod* param)
          &dynBuilder[2].b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoDamage), SPA_PARAM_META_size,
          SPA_POD_CHOICE_RANGE_Int(sizeof(struct spa_meta_region) * 4, sizeof(struct spa_meta_region) * 1, sizeof(struct spa_meta_region) * 4));
  
@@ -387,16 +369,16 @@ index 34af332..fd48a09 100644
      spa_pod_dynamic_builder_clean(&dynBuilder[0]);
      spa_pod_dynamic_builder_clean(&dynBuilder[1]);
      spa_pod_dynamic_builder_clean(&dynBuilder[2]);
-@@ -1047,6 +1232,8 @@ void CPipewireConnection::destroyStream(CScreencopyPortal::SSession* pSession) {
-         return;
-     pSession->sharingData.active = false;
+@@ -1323,6 +1508,8 @@ void CPipewireConnection::destroyStream(CScreencopyPortal::SSession* pSession) {
+     pSession->sharingData.icc.reset();
+     pSession->sharingData.nodeID = SPA_ID_INVALID;
  
 +    pSession->teardownCursorMetadata();
 +
      const auto PSTREAM = streamFromSession(pSession);
  
-     if (!PSTREAM || !PSTREAM->stream)
-@@ -1233,6 +1420,32 @@ void CPipewireConnection::enqueue(CScreencopyPortal::SSession* pSession) {
+     if (!PSTREAM)
+@@ -1528,6 +1715,32 @@ void CPipewireConnection::enqueue(CScreencopyPortal::SSession* pSession) {
          }
      }
  
@@ -430,7 +412,7 @@ index 34af332..fd48a09 100644
  
      Debug::log(TRACE, "[pw]  | size {}x{}", PSTREAM->pSession->sharingData.frameInfoDMA.w, PSTREAM->pSession->sharingData.frameInfoDMA.h);
 diff --git a/src/portals/Screencopy.hpp b/src/portals/Screencopy.hpp
-index 340bf0a..182286d 100644
+index f57e83a..d552db7 100644
 --- a/src/portals/Screencopy.hpp
 +++ b/src/portals/Screencopy.hpp
 @@ -1,7 +1,11 @@
@@ -453,10 +435,10 @@ index 340bf0a..182286d 100644
  
  enum cursorModes {
      HIDDEN   = 1,
-@@ -77,6 +82,33 @@ class CScreencopyPortal {
- 
-         void                                      startCopy();
-         void                                      initCallbacks();
+@@ -86,6 +91,33 @@ class CScreencopyPortal {
+         void                                      updateWorkspaceConstraints();
+         void                                      startWorkspaceCopy();
+         void                                      stopWorkspaceCapture();
 +        bool                                      setupCursorMetadata();
 +        void                                      teardownCursorMetadata();
 +
@@ -488,5 +470,5 @@ index 340bf0a..182286d 100644
          struct {
              bool                                  active              = false;
 -- 
-2.56.0
+2.56.1
 

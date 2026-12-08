@@ -3,7 +3,8 @@
 Makes [Openscreen](https://github.com/getopenscreen/openscreen)'s **Editable cursor** and **click-based
 auto-zoom** work on Hyprland, without replacing Hyprland or any system package.
 
-Tested on Arch (Omarchy) with Hyprland 0.56.2, xdg-desktop-portal-hyprland 1.4.1, Openscreen 2.3.0.
+Tested on Arch (Omarchy) with Hyprland 0.57.2, xdg-desktop-portal-hyprland 1.5.0, Openscreen 2.3.0
+(earlier: Hyprland 0.56.2, portal 1.4.1).
 
 ## The problems
 

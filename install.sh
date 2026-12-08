@@ -10,8 +10,8 @@ LIBEXEC="$HOME/.local/libexec"
 UNITS="$HOME/.config/systemd/user"
 
 echo "==> Build dependencies"
-sudo pacman -S --needed --noconfirm base-devel git meson ninja hyprwayland-scanner hyprland-protocols \
-    wayland-protocols libinput systemd-libs
+# meson/ninja/hyprwayland-scanner/hyprland-protocols are installed and removed by rebuild.sh itself
+sudo pacman -S --needed --noconfirm base-devel git wayland-protocols libinput systemd-libs
 
 echo "==> udev rules (mouse/touchpad read access for Openscreen, hide the tap bridge from Hyprland)"
 sudo install -Dm644 udev/70-openscreen-mouse.rules /etc/udev/rules.d/70-openscreen-mouse.rules
